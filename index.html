@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Predicción de regreso - Coffee</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:560px;margin:2rem auto;padding:0 1rem;color:#222}
+  h1{font-size:1.4rem}
+  label{display:block;margin-top:.8rem;font-weight:600;font-size:.9rem}
+  input,select{width:100%;padding:.5rem;margin-top:.25rem;box-sizing:border-box;border:1px solid #bbb;border-radius:6px}
+  button{margin-top:1.2rem;width:100%;padding:.7rem;background:#e60000;color:#fff;border:0;border-radius:6px;font-size:1rem;cursor:pointer}
+  button:disabled{opacity:.6;cursor:wait}
+  #out{margin-top:1.2rem;padding:1rem;border-radius:6px;display:none}
+  .ok{background:#e6f7ea;border:1px solid #2e9e4f}.no{background:#fdeaea;border:1px solid #d33}
+</style>
+</head>
+<body>
+<h1>¿Regresará el cliente en 30 días?</h1>
+<form id="f">
+  <label>Edad<input type="number" name="edad" min="18" max="65" step="1" value="35" required></label>
+  <label>Visitas últimos 90 días<input type="number" name="visitas_ultimos_90_dias" min="0" step="1" value="5" required></label>
+  <label>Gasto promedio<input type="number" name="gasto_promedio" min="0" step="any" value="22" required></label>
+  <label>Días desde última visita<input type="number" name="dias_desde_ultima_visita" min="0" step="1" value="15" required></label>
+  <label>Canal de compra
+    <select name="canal_compra"><option>Presencial</option><option>Aplicación</option><option>Delivery</option></select></label>
+  <label>Producto favorito
+    <select name="producto_favorito"><option>Postres</option><option>Bebidas frías</option><option>Café</option><option>Otros</option></select></label>
+  <label>Usa programa de fidelidad
+    <select name="usa_programa_fidelidad"><option value="0">0 - No</option><option value="1">1 - Sí</option></select></label>
+  <label>Descuentos utilizados<input type="number" name="descuentos_utilizados" min="0" step="1" value="1" required></label>
+  <label>Calificación promedio<input type="number" name="calificacion_promedio" min="0" max="5" step="any" value="4.1" required></label>
+  <label>Frecuencia de compras<input type="number" name="frecuencia_compras" min="0" step="any" value="1.7" required></label>
+  <label>Umbral de decisión (opcional, entre 0 y 1)
+    <input type="number" name="umbral" min="0" max="1" step="any" placeholder="vacío = el del servidor"></label>
+  <button type="submit" id="btn">Predecir</button>
+</form>
+<div id="out" role="status"></div>
+<script>
+// Mismo origen: FastAPI sirve este HTML. Para llamar a otro origen, pon aquí su URL
+// base (ej. "https://mi-api.com") y agrégala a CORS_ORIGINS en el servidor.
+const API_BASE = "";
+const INT = ["edad", "visitas_ultimos_90_dias", "dias_desde_ultima_visita", "usa_programa_fidelidad", "descuentos_utilizados"];
+const FLT = ["gasto_promedio", "calificacion_promedio", "frecuencia_compras"];
+
+const f = document.getElementById("f");
+const out = document.getElementById("out");
+const btn = document.getElementById("btn");
+
+function mostrar(clase, titulo, lineas) {
+  out.replaceChildren();
+  out.className = clase;
+  out.style.display = "block";
+  const h = document.createElement("strong");
+  h.textContent = titulo;
+  out.appendChild(h);
+  for (const t of lineas) {
+    const p = document.createElement("div");
+    p.textContent = t;
+    out.appendChild(p);
+  }
+}
+
+function etiqueta(campo) {
+  const el = f.elements[campo];
+  const lab = el && el.labels && el.labels[0];
+  return lab ? lab.childNodes[0].textContent.trim() : campo;
+}
+
+f.addEventListener("submit", async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(f));
+  const umbral = d.umbral;
+  delete d.umbral;
+  INT.concat(FLT).forEach(k => { d[k] = Number(d[k]); });
+  const url = API_BASE + "/predict" + (umbral !== "" ? "?umbral=" + encodeURIComponent(umbral) : "");
+
+  btn.disabled = true;
+  try {
+    let r;
+    try {
+      r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) });
+    } catch {
+      mostrar("no", "No se pudo conectar con la API", ["Verifica que el servidor esté activo e inténtalo de nuevo."]);
+      return;
+    }
+    let j = null;
+    try { j = await r.json(); } catch { /* respuesta sin JSON */ }
+
+    if (!r.ok) {
+      if (r.status === 422 && j && Array.isArray(j.errores)) {
+        mostrar("no", "Revisa los datos ingresados", j.errores.map(x => etiqueta(x.campo) + ": " + x.mensaje));
+      } else {
+        mostrar("no", "Error del servidor", ["Código " + r.status + ". Inténtalo nuevamente."]);
+      }
+      return;
+    }
+    mostrar(j.prediccion ? "ok" : "no", j.etiqueta, [
+      "Probabilidad de regreso: " + (j.probabilidad_regreso * 100).toFixed(1) + "%",
+      "Probabilidad de no regreso: " + (j.probabilidad_no_regreso * 100).toFixed(1) + "%",
+      "Umbral usado: " + j.umbral_usado,
+    ]);
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
